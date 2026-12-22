@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AeroEvo</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: Arial; }
+        body { background: #111; overflow: hidden; }
+        canvas { display: block; }
+        #menu {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(20, 20, 40, 0.95);
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            z-index: 10;
+        }
+        #menu h1 { color: #00ff88; font-size: 48px; margin-bottom: 30px; }
+        .boton {
+            padding: 15px 40px; margin: 10px; font-size: 22px;
+            border: none; border-radius: 12px; cursor: pointer;
+            background: #2277ff; color: white;
+        }
+        .boton:hover { background: #4499ff; }
+        #controles {
+            position: absolute; bottom: 20px; left: 20px; z-index: 5;
+        }
+        .control {
+            width: 60px; height: 60px; background: rgba(255,255,255,0.3);
+            border-radius: 50%; display: inline-block; margin: 5px;
+            text-align: center; line-height: 60px; color: white; font-size: 24px;
+        }
+        #barras {
+            position: absolute; top: 10px; left: 10px; z-index: 5; color: white;
+        }
+        .barra { width: 180px; height: 18px; background: #333; border-radius: 9px; margin: 4px 0; overflow: hidden; }
+        .rellenoAgua { height: 100%; background: #44aaff; }
+        .rellenoOxigeno { height: 100%; background: #88ff44; }
+        .rellenoXp { height: 100%; background: #ffaa22; }
+    </style>
+</head>
+<body>
+    <div id="menu">
+        <h1>AEROEVO</h1>
+        <button class="boton" onclick="cargarProgresoYJugar()">🎮 Jugar</button>
+        <button class="boton" onclick="mostrarMisiones()">📋 Misiones</button>
+        <button class="boton">👤 Cuenta</button>
+        <button class="boton">🛒 Tienda</button>
+        <button class="boton" onclick="mostrarCodigos()">💎 Códigos Bonus</button>
+        <button class="boton">🌐 Elegir Servidor</button>
+        <button class="boton" onclick="panelAdmin()">👑 Panel Admin</button>
+    </div>
+
+    <canvas id="canvas"></canvas>
+
+    <div id="barras" style="display:none">
+        <b>Agua</b><div class="barra"><div class="rellenoAgua" id="barraAgua"></div></div>
+        <b>Oxígeno</b><div class="barra"><div class="rellenoOxigeno" id="barraOxigeno"></div></div>
+        <b>XP Evolución</b><div class="barra"><div class="rellenoXp" id="barraXp"></div></div>
+        <div id="textoEvo"></div>
+        <div id="nombreMapa"></div>
+    </div>
+
+    <div id="controles" style="display:none">
+        <div class="control" onmousedown="moverIzq=true" onmouseup="moverIzq=false" ontouchstart="moverIzq=true" ontouchend="moverIzq=false">◀</div>
+        <div class="control" onmousedown="moverDer=true" onmouseup="moverDer=false" ontouchstart="moverDer=true" ontouchend="moverDer=false">▶</div>
+        <div class="control" onmousedown="volar=true" onmouseup="volar=false" ontouchstart="volar=true" ontouchend="volar=false">⬆</div>
+        <div class="control" onmousedown="bajar=true" onmouseup="bajar=false" ontouchstart="bajar=true" ontouchend="bajar=false">⬇</div>
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        const socket = io();
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        function ajustar() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+        window.addEventListener('resize', ajustar); ajustar();
+
+        const evoluciones = [
+            "Mosca", "Mariposa", "Mosquito", "Avispa", "Libélula", "Abeja", "Gusano", "Caracol", "Hormiga", "Cucaracha",
+            "Ciempiés", "Escarabajo", "Araña", "Escorpión", "Rana", "Pez", "Cangrejo", "Tortuga", "Paloma", "Pato",
+            "Gallina", "Ganso", "Conejo", "Zorro", "Ciervo", "Cerdo", "Oveja", "Caballo", "Vaca", "Perro",
+            "Gato", "Lobo", "Oso", "León", "Tigre", "Elefante", "Jirafa", "Ballena", "Tiburón", "Pterodáctilo",
+            "Dinosaurio", "Dragón", "Fantasma", "Calabaza", "Parca"
+        ];
+
+        const mapas = {
+            pueblo: { nombre: "🏘️ Pueblo", fondo: "#777777" },
+            nieve: { nombre: "❄️ Nieve", fondo: "#eeeeff" },
+            desierto: { nombre: "🏜️ Desierto", fondo: "#ddbb66" },
+            jungla: { nombre: "🌴 Jungla", fondo: "#228822" },
+            lava: { nombre: "🌋 Lava", fondo: "#441111" },
+            pantano: { nombre: "🌫️ Pantano", fondo: "#334422" }
+        };
+
+        const codigosBonus = {
+            "AeroEvo": 8,
+            "HACKER": 8,
+            "Iloveyoumom": 8,
+            "Fortnite": 8,
+            "Jimbo": 8
+        };
+
+        let mapaActual = "pueblo";
+
+        // 📥 CARGAR PROGRESO GUARDADO
+        function cargarProgreso() {
+            let guardado = localStorage.getItem("aeroevo_progreso");
+            if(guardado) {
+                return JSON.parse(guardado);
+            } else {
+                return {
+                    evoNivel: 0,
+                    xpEvo: 0,
+                    xpNecesario: 100,
+                    gemas: 0,
+                    nivelCuenta: 1,
+                    premium: false,
+                    xpBonusCodigos: 0
+                };
+            }
+        }
+
+        // 💾 GUARDAR PROGRESO
+        function guardarProgreso() {
+            let datos = {
+                evoNivel: jugador.evoNivel,
+                xpEvo: jugador.xpEvo,
+                xpNecesario: jugador.xpNecesario,
+                gemas: jugador.gemas,
+                nivelCuenta: jugador.nivelCuenta,
+                premium: jugador.premium,
+                xpBonusCodigos: jugador.xpBonusCodigos
+            };
+            localStorage.setItem("aeroevo_progreso", JSON.stringify(datos));
+        }
+
+        let progreso = cargarProgreso();
+
+        let jugador = {
+            x: canvas.width / 2,
+            y: canvas.height / 2,
+            velocidad: 4,
+            evoNivel: progreso.evoNivel,
+            xpEvo: progreso.xpEvo,
+            xpNecesario: progreso.xpNecesario,
+            agua: 100,
+            oxigeno: 100,
+            gemas: progreso.gemas,
+            nivelCuenta: progreso.nivelCuenta,
+            premium: progreso.premium,
+            xpBonusCodigos: progreso.xpBonusCodigos
+        };
+
+        let moverIzq = false, moverDer = false, volar = false, bajar = false;
+        let comidas = [];
+        let otrosJugadores = {};
+        let objetosMapa = [];
+        let portales = [];
+
+        socket.on('comidas', (datos) => { comidas = datos; });
+        socket.on('jugadores', (datos) => { otrosJugadores = datos; });
+        socket.on('objetos', (datos) => { objetosMapa = datos; });
+        socket.on('portales', (datos) => { portales = datos; });
+
+        function cargarProgresoYJugar() {
+            cargarProgreso();
+            document.getElementById('menu').style.display = 'none';
+            document.getElementById('barras').style.display = 'block';
+            document.getElementById('controles').style.display = 'block';
+        }
+
+        function mostrarMisiones() {
+            alert("📋 Misiones:\n1. Comer 50 comidas\n2. Llegar a Mariposa\n3. (Premium) Llegar a Avispa");
+        }
+
+        function mostrarCodigos() {
+            let codigo = prompt("Escribe tu código bonus:");
+            if(codigosBonus[codigo]) {
+                jugador.xpBonusCodigos += codigosBonus[codigo];
+                guardarProgreso();
+                alert("✅ Código activado! +" + codigosBonus[codigo] + "% XP");
+            } else {
+                alert("❌ Código inválido");
+            }
+        }
+
+        function panelAdmin() {
+            let opcion = prompt("👑 PANEL ADMIN:\n1. +500 gemas\n2. Premium infinito\n3. Ir directo a Parca");
+            if(opcion === "1") {
+                jugador.gemas += 500;
+                guardarProgreso();
+                alert("✅ +500 gemas!");
+            }
+            if(opcion === "2") {
+                jugador.premium = !jugador.premium;
+                guardarProgreso();
+                alert(jugador.premium ? "✅ Premium activado!" : "❌ Premium desactivado");
+            }
+            if(opcion === "3") {
+                jugador.evoNivel = evoluciones.length - 1;
+                guardarProgreso();
+                alert("✅ ¡Eres Parca!");
+            }
+        }
+
+        function dibujarMapa() {
+            const m = mapas[mapaActual];
+            ctx.fillStyle = m.fondo;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            objetosMapa.forEach(o => {
+                if(o.tipo === "nube") {
+                    ctx.beginPath();
+                    ctx.arc(o.x, o.y, o.tamaño, 0, Math.PI*2);
+                    ctx.fillStyle = "#ffffff";
+                    ctx.fill();
+                }
+                if(o.tipo === "arbusto") {
+                    ctx.beginPath();
+                    ctx.arc(o.x, o.y, o.tamaño, 0, Math.PI*2);
+                    ctx.fillStyle = "#226622";
+                    ctx.fill();
+                }
+                if(o.tipo === "lago") {
+                    ctx.beginPath();
+                    ctx.arc(o.x, o.y, o.tamaño, 0, Math.PI*2);
+                    ctx.fillStyle = "#2244aa";
+                    ctx.fill();
+                }
+                if(o.tipo === "lava") {
+                    ctx.beginPath();
+                    ctx.arc(o.x, o.y, o.tamaño, 0, Math.PI*2);
+                    ctx.fillStyle = "#ff4400";
+                    ctx.fill();
+                }
+            });
+
+            portales.forEach(p => {
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.tamaño, 0, Math.PI*2);
+                ctx.fillStyle = "#aa22ff";
+                ctx.fill();
+            });
+
+            document.getElementById('nombreMapa').innerHTML = `<b>${m.nombre}</b>`;
+        }
+
+        function bucle() {
+            dibujarMapa();
+
+            if(moverIzq) jugador.x -= jugador.velocidad;
+            if(moverDer) jugador.x += jugador.velocidad;
+            if(volar) jugador.y -= jugador.velocidad;
+            if(bajar) jugador.y += jugador.velocidad;
+
+            jugador.x = Math.max(25, Math.min(canvas.width - 25, jugador.x));
+            jugador.y = Math.max(25, Math.min(canvas.height - 25, jugador.y));
+
+            jugador.agua -= 0.012;
+            if(jugador.agua < 0) jugador.agua = 0;
+            jugador.oxigeno -= 0.002;
+            if(jugador.oxigeno < 0) jugador.oxigeno = 0;
+
+            socket.emit('mover', jugador);
+
+            comidas.forEach(c => {
+                ctx.beginPath();
+                ctx.arc(c.x, c.y, c.tamaño, 0, Math.PI*2);
+                ctx.fillStyle = '#33ff66';
+                ctx.fill();
+            });
+
+            for(let id in otrosJugadores) {
+                let p = otrosJugadores[id];
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, 22 + p.evoNivel, 0, Math.PI*2);
+                ctx.fillStyle = '#4488ff';
+                ctx.fill();
+            }
+
+            ctx.beginPath();
+            ctx.arc(jugador.x, jugador.y, 22 + jugador.evoNivel, 0, Math.PI*2);
+            ctx.fillStyle = '#ff4444';
+            ctx.fill();
+
+            document.getElementById('barraAgua').style.width = jugador.agua + '%';
+            document.getElementById('barraOxigeno').style.width = jugador.oxigeno + '%';
+            let porcentajeXp = (jugador.xpEvo / jugador.xpNecesario) * 100;
+            document.getElementById('barraXp').style.width = porcentajeXp + '%';
+            document.getElementById('textoEvo').innerHTML = `<b>${evoluciones[jugador.evoNivel]}</b> → ${evoluciones[jugador.evoNivel + 1] || 'Máximo!'}`;
+
+            guardarProgreso(); // 💾 Se guarda en cada fotograma
+
+            requestAnimationFrame(bucle);
+        }
+        bucle();
+    </script>
+</body>
+</html>
